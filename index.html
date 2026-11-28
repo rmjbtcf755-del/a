@@ -15434,11 +15434,12 @@ async function preloadStaticLists(force = false) {
     const centerY = (S.topPos + S.bottomPos) / 2;
     const radius = Math.min(S.rightPos - S.leftPos, S.bottomPos - S.topPos) / 2;
     const zoom = Number.isFinite(S.viewZoom) && S.viewZoom > 0 ? S.viewZoom : 1;
+    const pixelRatio = Number.isFinite(S.dpr) && S.dpr > 0 ? S.dpr : 1;
     ctx.save();
     ctx.beginPath();
     ctx.arc(centerX, centerY, radius, 0, Math.PI * 2);
     ctx.strokeStyle = "rgba(190, 200, 215, 0.45)";
-    ctx.lineWidth = 1.5 / zoom;
+    ctx.lineWidth = 1.5 * pixelRatio / zoom;
     ctx.stroke();
     ctx.restore();
   }
