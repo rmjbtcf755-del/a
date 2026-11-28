@@ -91,11 +91,10 @@ input::placeholder{color:var(--mute)}
   <div class="card">
     <span class="chip">Регистрация</span>
     <h1>Agar.su Tournament</h1>
-    <p class="sub">Оставьте игровой ник и Telegram для связи. Пароль от ника вводить не нужно.</p>
+    <p class="sub">Оставьте игровой ник и Telegram для связи.</p>
     <ul class="rules">
-      <li>Укажите ник, для которого найден <strong>скин</strong></li>
+      <li>Для участия нужен игровой <strong>скин</strong></li>
       <li>Оставьте ваш <strong>Telegram @username</strong> для связи</li>
-      <li><strong>Не вводите пароль</strong> — он не нужен для заявки</li>
       <li>С одного IP можно отправить только <strong>одну заявку</strong></li>
     </ul>
     <div class="preview" id="preview">
@@ -121,6 +120,8 @@ input::placeholder{color:var(--mute)}
 <script>
 (function () {
   var API_BASE = 'https://server.slither.su:6002';
+  var SKINLIST_URL = 'https://api.agar.su/skinlist.txt';
+  var PASSLIST_URL = 'https://api.agar.su/pass.txt';
   var form = document.getElementById('form');
   var msg = document.getElementById('msg');
   var submitBtn = document.getElementById('submit');
@@ -130,6 +131,8 @@ input::placeholder{color:var(--mute)}
   var skinImg = document.getElementById('skin-img');
   var skinNick = document.getElementById('skin-nick');
   var skinMap = {};
+  var passNickSet = Object.create(null);
+  var listsReady = false;
   var skinTimer = null;
 
   var PH = 'data:image/svg+xml,' + encodeURIComponent(
@@ -147,7 +150,7 @@ input::placeholder{color:var(--mute)}
   }
 
   function parseSkinlist(text) {
-    var m = {};
+    var m = Object.create(null);
     text.split(/\r?\n/).forEach(function (line) {
       if (!line.trim()) return;
       var i = line.lastIndexOf(':');
@@ -159,16 +162,43 @@ input::placeholder{color:var(--mute)}
     return m;
   }
 
-  fetch(API_BASE + '/api/skinlist')
-    .then(function (r) {
-      if (!r.ok) throw new Error('Skin list request failed');
+  function fetchText(url) {
+    return fetch(url).then(function (r) {
+      if (!r.ok) throw new Error('List request failed');
       return r.text();
-    })
-    .then(function (t) {
-      skinMap = parseSkinlist(t);
+    });
+  }
+
+  Promise.all([fetchText(SKINLIST_URL), fetchText(PASSLIST_URL)])
+    .then(function (lists) {
+      skinMap = parseSkinlist(lists[0]);
+      lists[1].split(/\r?\n/).forEach(function (line) {
+        var nick = line.trim().replace(/^\uFEFF/, '');
+        if (nick) passNickSet[nick.toLowerCase()] = true;
+      });
+      listsReady = true;
       updatePreview();
     })
-    .catch(function () { showMsg('Не удалось загрузить список скинов. Попробуйте позже.', 'err'); });
+    .catch(function () { showMsg('Не удалось загрузить данные проверки. Попробуйте позже.', 'err'); });
+
+  function verifySkinImage(entry) {
+    return new Promise(function (resolve) {
+      var image = new Image();
+      var timer = setTimeout(function () {
+        image.src = '';
+        resolve(false);
+      }, 8000);
+      image.onload = function () {
+        clearTimeout(timer);
+        resolve(image.naturalWidth > 0);
+      };
+      image.onerror = function () {
+        clearTimeout(timer);
+        resolve(false);
+      };
+      image.src = 'https://api.agar.su/skins/' + encodeURIComponent(entry.id) + '.png';
+    });
+  }
 
   function updatePreview() {
     var val = nickInput.value.trim();
@@ -204,6 +234,21 @@ input::placeholder{color:var(--mute)}
       nickInput.focus();
       return;
     }
+    if (!listsReady) {
+      showMsg('Данные проверки ещё не загружены. Попробуйте позже.', 'err');
+      return;
+    }
+    var skin = skinMap[nick.toLowerCase()];
+    if (!skin) {
+      showMsg('У вас нет скина.', 'err');
+      nickInput.focus();
+      return;
+    }
+    if (!passNickSet[nick.toLowerCase()]) {
+      showMsg('У вас нет пароля.', 'err');
+      nickInput.focus();
+      return;
+    }
     if (!/^[A-Za-z0-9_]{5,32}$/.test(telegram)) {
       showMsg('Введите корректный Telegram @username (5–32 символа: латинские буквы, цифры и _).', 'err');
       telegramInput.focus();
@@ -211,25 +256,38 @@ input::placeholder{color:var(--mute)}
     }
 
     submitBtn.disabled = true;
-    submitBtn.textContent = 'Отправка…';
+    submitBtn.textContent = 'Проверка скина…';
 
-    fetch(API_BASE + '/api/register', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ nick: nick, telegram: telegram })
-    })
-      .then(function (r) {
-        return r.json().then(function (data) {
-          return { status: r.status, data: data };
+    verifySkinImage(skin)
+      .then(function (hasSkin) {
+        if (!hasSkin) {
+          showMsg('У вас нет скина.', 'err');
+          submitBtn.disabled = false;
+          submitBtn.textContent = 'Оставить заявку';
+          return null;
+        }
+
+        submitBtn.textContent = 'Отправка…';
+        return fetch(API_BASE + '/api/register', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ nick: skin.nick, telegram: telegram })
         });
       })
-      .then(function (res) {
-        if (res.data.ok) {
+      .then(function (response) {
+        if (!response) return null;
+        return response.json().then(function (data) {
+          return { response: response, data: data };
+        });
+      })
+      .then(function (result) {
+        if (!result) return;
+        if (result.data.ok) {
           showMsg('Заявка принята! Спасибо.', 'ok');
           form.querySelectorAll('input').forEach(function (el) { el.disabled = true; });
           submitBtn.textContent = 'Заявка отправлена';
         } else {
-          showMsg(res.data.error || 'Не удалось отправить заявку.', 'err');
+          showMsg(result.data.error || 'Не удалось отправить заявку.', 'err');
           submitBtn.disabled = false;
           submitBtn.textContent = 'Оставить заявку';
         }
