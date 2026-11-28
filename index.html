@@ -15022,6 +15022,7 @@ async function preloadStaticLists(force = false) {
     ctx.scale(viewZoom, viewZoom);
     ctx.translate(-nodeX, -nodeY);
     drawCustomMapBackground(ctx);
+    drawCircularMapBoundary(ctx, S);
     let drawn = 0;
     for (let i = 0; i < S.Cells.length; i++) S.Cells[i].drawOneCell(ctx);
 
@@ -15425,6 +15426,20 @@ async function preloadStaticLists(force = false) {
     } else {
       ctx.drawImage(S.mapBgImage, left, top, mapW, mapH);
     }
+    ctx.restore();
+  }
+  function drawCircularMapBoundary(ctx, S) {
+    if (!usesCircularFoodLayout(S)) return;
+    const centerX = (S.leftPos + S.rightPos) / 2;
+    const centerY = (S.topPos + S.bottomPos) / 2;
+    const radius = Math.min(S.rightPos - S.leftPos, S.bottomPos - S.topPos) / 2;
+    const zoom = Number.isFinite(S.viewZoom) && S.viewZoom > 0 ? S.viewZoom : 1;
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(centerX, centerY, radius, 0, Math.PI * 2);
+    ctx.strokeStyle = "rgba(190, 200, 215, 0.45)";
+    ctx.lineWidth = 1.5 / zoom;
+    ctx.stroke();
     ctx.restore();
   }
   function updateMiniMapPosition() {
