@@ -15302,7 +15302,11 @@ async function preloadStaticLists(force = false) {
     const {center: centerColor, edge: edgeColor} = getGridStyle();
     const mapCenterX = (S.leftPos + S.rightPos) / 2;
     const mapCenterY = (S.topPos + S.bottomPos) / 2;
-    const gradientRadius = Math.hypot(S.rightPos - S.leftPos, S.bottomPos - S.topPos) / 2;
+    const mapWidth = S.rightPos - S.leftPos;
+    const mapHeight = S.bottomPos - S.topPos;
+    const gradientRadius = usesCircularFoodLayout(S)
+      ? Math.min(mapWidth, mapHeight) / 2
+      : Math.hypot(mapWidth, mapHeight) / 2;
     const {ctx, canvasWidth, canvasHeight, viewZoom, nodeX, nodeY} = S;
     const gx = Math.round(((mapCenterX - nodeX) * viewZoom + canvasWidth / 2) * .5) * 2;
     const gy = Math.round(((mapCenterY - nodeY) * viewZoom + canvasHeight / 2) * .5) * 2;
