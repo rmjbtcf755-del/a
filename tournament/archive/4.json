@@ -1,0 +1,109 @@
+{
+  "id": 4,
+  "num": 4,
+  "name": "Tournament November 2026 ",
+  "date": "2026-11-28T16:09:49.118Z",
+  "archivedAt": "2026-11-28T16:09:49.118Z",
+  "totalTeams": 16,
+  "format": "1x1",
+  "mode": "Classic",
+  "reward": "2500",
+  "teams": [
+    {
+      "players": [
+        "ожидание"
+      ]
+    },
+    {
+      "players": [
+        "ожидание"
+      ]
+    },
+    {
+      "players": [
+        "ожидание"
+      ]
+    },
+    {
+      "players": [
+        "ожидание"
+      ]
+    },
+    {
+      "players": [
+        "ожидание"
+      ]
+    },
+    {
+      "players": [
+        "ожидание"
+      ]
+    },
+    {
+      "players": [
+        "ожидание"
+      ]
+    },
+    {
+      "players": [
+        "ожидание"
+      ]
+    },
+    {
+      "players": [
+        "ожидание"
+      ]
+    },
+    {
+      "players": [
+        "ожидание"
+      ]
+    },
+    {
+      "players": [
+        "ожидание"
+      ]
+    },
+    {
+      "players": [
+        "ожидание"
+      ]
+    },
+    {
+      "players": [
+        "ожидание"
+      ]
+    },
+    {
+      "players": [
+        "ожидание"
+      ]
+    },
+    {
+      "players": [
+        "ожидание"
+      ]
+    },
+    {
+      "players": [
+        "ожидание"
+      ]
+    }
+  ],
+  "winners": {
+    "left": [],
+    "right": [],
+    "final": null,
+    "finalCross": [
+      null,
+      null,
+      null
+    ],
+    "finalRR": [
+      null,
+      null,
+      null
+    ]
+  },
+  "winnerTeam": null
+}
