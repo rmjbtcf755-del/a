@@ -91,23 +91,18 @@ input::placeholder{color:var(--mute)}
   <div class="card">
     <span class="chip">Регистрация</span>
     <h1>Agar.su Tournament</h1>
-    <p class="sub">Оставьте игровой ник и Telegram для связи.</p>
-    <ul class="rules">
-      <li>Для участия нужен игровой <strong>скин</strong></li>
-      <li>Оставьте ваш <strong>Telegram @username</strong> для связи</li>
-      <li>С одного IP можно отправить только <strong>одну заявку</strong></li>
-    </ul>
+    <p class="sub">Форма подачи заявки на турнир:</p>
     <div class="preview" id="preview">
       <img id="skin-img" src="" alt="" width="48" height="48">
       <span id="skin-nick"></span>
     </div>
     <form id="form" novalidate>
       <div class="field">
-        <label for="nick">Ваш ник в игре</label>
+        <label for="nick">Ваш ник:</label>
         <input type="text" id="nick" name="nick" required maxlength="64" autocomplete="username" placeholder="Ник">
       </div>
       <div class="field">
-        <label for="telegram">Ваш Telegram</label>
+        <label for="telegram">Ваш Telegram:</label>
         <input type="text" id="telegram" name="telegram" required maxlength="33" autocomplete="off" placeholder="@username">
       </div>
       <button type="submit" class="btn" id="submit">Оставить заявку</button>
