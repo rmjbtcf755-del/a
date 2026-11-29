@@ -13774,155 +13774,6 @@ async function preloadStaticLists(force = false) {
   };
 }
   var skinImageCache = new Map;
-  var persistentImgStore = null;
-  var persistentBlobUrls = new Map;
-  var persistentImgInflight = new Map;
-  var imgIdbPromise = null;
-  function getPersistentImgStore() {
-    if (persistentImgStore !== null) return persistentImgStore;
-    try {
-      if (typeof caches !== "undefined" && caches && caches.open) {
-        persistentImgStore = caches.open("agarsu-img-v1").catch(() => null);
-      } else {
-        persistentImgStore = Promise.resolve(null);
-      }
-    } catch (e) {
-      persistentImgStore = Promise.resolve(null);
-    }
-    return persistentImgStore;
-  }
-  function openImgIdb() {
-    if (imgIdbPromise) return imgIdbPromise;
-    imgIdbPromise = new Promise(resolve => {
-      try {
-        if (typeof indexedDB === "undefined") {
-          resolve(null);
-          return;
-        }
-        const req = indexedDB.open("agarsu-img", 1);
-        req.onupgradeneeded = () => {
-          const db = req.result;
-          if (!db.objectStoreNames.contains("blobs")) db.createObjectStore("blobs");
-        };
-        req.onsuccess = () => resolve(req.result);
-        req.onerror = () => resolve(null);
-      } catch (e) {
-        resolve(null);
-      }
-    });
-    return imgIdbPromise;
-  }
-  function idbGetBlob(key) {
-    return openImgIdb().then(db => {
-      if (!db) return null;
-      return new Promise(resolve => {
-        try {
-          const tx = db.transaction("blobs", "readonly");
-          const req = tx.objectStore("blobs").get(key);
-          req.onsuccess = () => {
-            const row = req.result;
-            const blob = row && row.blob instanceof Blob ? row.blob : null;
-            resolve(blob && blob.size ? blob : null);
-          };
-          req.onerror = () => resolve(null);
-        } catch (e) {
-          resolve(null);
-        }
-      });
-    });
-  }
-  function idbPutBlob(key, blob) {
-    return openImgIdb().then(db => {
-      if (!db || !blob || !blob.size) return false;
-      return new Promise(resolve => {
-        try {
-          const tx = db.transaction("blobs", "readwrite");
-          tx.objectStore("blobs").put({ blob, at: Date.now() }, key);
-          tx.oncomplete = () => resolve(true);
-          tx.onerror = () => resolve(false);
-          tx.onabort = () => resolve(false);
-        } catch (e) {
-          resolve(false);
-        }
-      });
-    });
-  }
-  function blobUrlForKey(key, blob) {
-    const prev = persistentBlobUrls.get(key);
-    if (prev) return prev;
-    const url = URL.createObjectURL(blob);
-    persistentBlobUrls.set(key, url);
-    return url;
-  }
-  function responseForCache(res) {
-    const headers = new Headers(res.headers);
-    headers.delete("set-cookie");
-    headers.delete("set-cookie2");
-    headers.delete("vary");
-    return new Response(res.body, {
-      status: res.status,
-      statusText: res.statusText,
-      headers
-    });
-  }
-  function loadPersistentImage(requestUrl, cacheKey, force) {
-    const key = /^https?:/i.test(cacheKey) ? cacheKey : resolveAssetUrl(cacheKey);
-    const isHttp = /^https?:/i.test(key);
-    if (!force) {
-      const sessionUrl = persistentBlobUrls.get(key);
-      if (sessionUrl) return Promise.resolve(sessionUrl);
-      const pending = persistentImgInflight.get(key);
-      if (pending) return pending;
-    } else {
-      const old = persistentBlobUrls.get(key);
-      if (old) {
-        try { URL.revokeObjectURL(old); } catch (e) {}
-        persistentBlobUrls.delete(key);
-      }
-    }
-    const job = (async () => {
-      if (isHttp && !force) {
-        const stored = await idbGetBlob(key);
-        if (stored) return blobUrlForKey(key, stored);
-        try {
-          const store = await getPersistentImgStore();
-          if (store) {
-            const cached = await store.match(key, { ignoreVary: true, ignoreSearch: true });
-            if (cached) {
-              const blob = await cached.blob().catch(() => null);
-              if (blob && blob.size) {
-                idbPutBlob(key, blob);
-                return blobUrlForKey(key, blob);
-              }
-              store.delete(key).catch(() => {});
-            }
-          }
-        } catch (e) {}
-      }
-      const res = await fetch(requestUrl);
-      if (!res.ok) throw new Error("image fetch " + res.status);
-      const copy = res.clone();
-      const blob = await res.blob();
-      if (!blob || !blob.size) throw new Error("empty image");
-      if (isHttp) {
-        const saved = await idbPutBlob(key, blob);
-        if (!saved) {
-          getPersistentImgStore().then(store => {
-            if (!store) return;
-            try { store.put(key, responseForCache(copy)).catch(() => {}); } catch (e) {}
-          }).catch(() => {});
-        }
-      }
-      return blobUrlForKey(key, blob);
-    })();
-    if (!force) {
-      persistentImgInflight.set(key, job);
-      job.finally(() => {
-        if (persistentImgInflight.get(key) === job) persistentImgInflight.delete(key);
-      });
-    }
-    return job;
-  }
   function getSkinImageUrl(skinId, fallbackId = "4") {
     const id = skinId && String(skinId).trim() || fallbackId;
     return `${SKIN_CDN}/${id}.png`;
@@ -13984,8 +13835,10 @@ async function preloadStaticLists(force = false) {
       return loadCachedImage(SKIN_FALLBACK_URL);
     }
     const img = new Image;
+    img.crossOrigin = "anonymous";
     img.decoding = "async";
     skinImageCache.set(baseKey, img);
+    img.onload = () => skinImageCache.set(baseKey, img);
     const onFail = () => {
       if (!bustRetry) {
         skinImageCache.delete(baseKey);
@@ -13995,11 +13848,8 @@ async function preloadStaticLists(force = false) {
       skinImageCache.set(baseKey, "error");
       if (baseKey !== skinImageCacheKey(SKIN_FALLBACK_URL)) loadCachedImage(SKIN_FALLBACK_URL);
     };
-    loadPersistentImage(resolveAssetUrl(fetchUrl), baseKey, !!bustRetry).then(src => {
-      img.onload = () => skinImageCache.set(baseKey, img);
-      img.onerror = onFail;
-      img.src = src;
-    }).catch(onFail);
+    img.onerror = onFail;
+    img.src = resolveAssetUrl(fetchUrl);
     return img;
   }
 
