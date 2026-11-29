@@ -10636,6 +10636,26 @@ window.renderDeathBanner = window.renderDeathBanner || function () {};
 (function () {
   const API = "https://api.agar.su/api";
   const PASS_RE = /^[0-9a-zA-Z.]{4,64}$/;
+  const nativeFetch = window.fetch.bind(window);
+  let apiRequestSequence = 0;
+  window.fetch = function (input, init) {
+    const requestUrl = typeof Request !== "undefined" && input instanceof Request ? input.url : String(input);
+    let parsed;
+    try {
+      parsed = new URL(requestUrl, location.href);
+    } catch (_) {
+      return nativeFetch(input, init);
+    }
+    if (parsed.hostname !== "api.agar.su") return nativeFetch(input, init);
+    const options = Object.assign({}, init || {}, { cache: "no-store" });
+    const requestIsObject = typeof Request !== "undefined" && input instanceof Request;
+    const method = String(options.method || (requestIsObject ? input.method : "GET")).toUpperCase();
+    if ((method === "GET" || method === "HEAD") && !requestIsObject) {
+      parsed.searchParams.set("_nocache", `${Date.now()}-${++apiRequestSequence}`);
+      input = parsed.href;
+    }
+    return nativeFetch(input, options);
+  };
 
   let registerToken = null;
   let recoverToken = null;
@@ -10643,7 +10663,6 @@ window.renderDeathBanner = window.renderDeathBanner || function () {};
   let recoverHasPass = false;
   let recoverPhase = "pass";
   let recoverNewPass = "";
-  let providers = null;
   let onLoggedIn = null;
   let wired = false;
   let regTimerId = null;
@@ -10916,14 +10935,12 @@ window.renderDeathBanner = window.renderDeathBanner || function () {};
   }
 
   async function loadProviders() {
-    if (providers) return providers;
     try {
       const res = await fetch(API + "/auth/providers");
-      providers = await res.json();
+      return await res.json();
     } catch (_) {
-      providers = {};
+      return {};
     }
-    return providers;
   }
 
   function finishLogin(token) {
@@ -13501,6 +13518,7 @@ window.renderDeathBanner = window.renderDeathBanner || function () {};
   var SKIN_FALLBACK_URL = "/photo/PPFtwqH.png";
   var WS_SUBPROTOCOL = "eSejeKSVdysQvZs0ES1H";
   var TTL_MS = 18e5;
+  var SKINLIST_TTL_MS = 6e4;
   var STATIC_URLS = {
     skinlist: SKINLIST_URL,
     stickerlist: STICKERLIST_URL,
@@ -13515,43 +13533,12 @@ window.renderDeathBanner = window.renderDeathBanner || function () {};
 
   var cache = new Map;
   var inflight = new Map;
-  var SESSION_PREFIX = "agar_static_v2:";
-  function sessionKey(url) {
-    return SESSION_PREFIX + url;
-  }
-  function staticStore() {
+  function isAgarApiUrl(url) {
     try {
-      const probe = "__agar_static_probe__";
-      localStorage.setItem(probe, "1");
-      localStorage.removeItem(probe);
-      return localStorage;
+      return new URL(url, location.href).hostname === "api.agar.su";
     } catch (e) {
-      return null;
+      return false;
     }
-  }
-  function readSessionEntry(url) {
-    try {
-      const store = staticStore();
-      if (!store) return null;
-      const raw = store.getItem(sessionKey(url));
-      if (!raw) return null;
-      const entry = JSON.parse(raw);
-      if (!entry || typeof entry.text !== "string" || typeof entry.at !== "number") return null;
-      if (Date.now() - entry.at >= TTL_MS) {
-        store.removeItem(sessionKey(url));
-        return null;
-      }
-      return entry;
-    } catch (e) {
-      return null;
-    }
-  }
-  function writeSessionEntry(url, entry) {
-    try {
-      const store = staticStore();
-      if (!store) return;
-      store.setItem(sessionKey(url), JSON.stringify(entry));
-    } catch (e) {}
   }
   function rememberText(url, text, at = Date.now()) {
     const entry = {
@@ -13559,7 +13546,6 @@ window.renderDeathBanner = window.renderDeathBanner || function () {};
       at
     };
     cache.set(url, entry);
-    writeSessionEntry(url, entry);
     return text;
   }
   function fetchWithTimeout(url, opts = {}, timeoutMs = 8000) {
@@ -13574,19 +13560,25 @@ window.renderDeathBanner = window.renderDeathBanner || function () {};
     }).then(res => {
       if (!res.ok) throw new Error(`fetch failed: ${url} (${res.status})`);
       return res.text();
-    }).then(text => rememberText(url, text, Date.now()));
+    }).then(text => {
+      if (url === STATIC_URLS.skinlist && !text.trim()) {
+        throw new Error("empty skin list response");
+      }
+      return isAgarApiUrl(url) ? text : rememberText(url, text, Date.now());
+    });
   }
   function fetchStaticText(url, force = false) {
+    if (isAgarApiUrl(url)) {
+      return fetchFullText(url).catch(err => {
+        console.error("fetchStaticText:", err);
+        return "";
+      });
+    }
     const now = Date.now();
     if (!force) {
       const hit = cache.get(url);
       if (hit && now - hit.at < TTL_MS) {
         return Promise.resolve(hit.text);
-      }
-      const stored = readSessionEntry(url);
-      if (stored) {
-        cache.set(url, stored);
-        return Promise.resolve(stored.text);
       }
     }
     const pending = inflight.get(url);
@@ -13776,7 +13768,7 @@ async function preloadStaticLists(force = false) {
   };
 }
 
-  var skinImageCache = new Map;
+  var localImageCache = new Map;
   function removeSkinCacheWorker() {
     if ("serviceWorker" in navigator) {
       navigator.serviceWorker.getRegistrations().then(registrations => {
@@ -13811,10 +13803,25 @@ async function preloadStaticLists(force = false) {
       return url;
     }
   }
+  var noCacheRequestSequence = 0;
+  function noCacheAssetUrl(url) {
+    const resolved = resolveAssetUrl(url);
+    if (!isAgarApiUrl(resolved)) return resolved;
+    const parsed = new URL(resolved);
+    parsed.searchParams.set("_nocache", `${Date.now()}-${++noCacheRequestSequence}`);
+    return parsed.href;
+  }
+  function createUncachedImage(url) {
+    const img = new Image;
+    img.crossOrigin = "anonymous";
+    img.decoding = "async";
+    img.src = noCacheAssetUrl(url);
+    return img;
+  }
   function setImgSrc(img, url) {
     if (!img || !url) return;
     const resolved = resolveAssetUrl(url);
-    if (img.dataset.resolvedSrc === resolved) return;
+    if (img.dataset.resolvedSrc === resolved && !isAgarApiUrl(resolved)) return;
     img.dataset.resolvedSrc = resolved;
     assignCachedImageSrc(img, resolved);
   }
@@ -13822,8 +13829,15 @@ async function preloadStaticLists(force = false) {
     if (!img || !url) return;
     const resolved = resolveAssetUrl(url);
     img.dataset.skinUrl = resolved;
+    if (isAgarApiUrl(resolved)) {
+      img.crossOrigin = "anonymous";
+      img.decoding = "async";
+      img.src = noCacheAssetUrl(resolved);
+      return;
+    }
     const cached = loadCachedImage(resolved);
     const apply = () => {
+      if (img.dataset.skinUrl !== resolved) return;
       if (!(cached instanceof Image) || !cached.src) return;
       if (img.src !== cached.src) img.src = cached.src;
     };
@@ -13835,8 +13849,21 @@ async function preloadStaticLists(force = false) {
     if (!el || !url) return;
     const resolved = resolveAssetUrl(url);
     el.dataset.skinUrl = resolved;
+    if (isAgarApiUrl(resolved)) {
+      const img = createUncachedImage(resolved);
+      el._skinStripSourceUrl = resolved;
+      el._skinStripSource = img;
+      const apply = () => {
+        if (el.dataset.skinUrl !== resolved || !(img.complete && img.naturalWidth)) return;
+        el.style.backgroundImage = 'url("' + img.src + '")';
+      };
+      if (img.complete) apply();
+      else img.addEventListener("load", apply, { once: true });
+      return;
+    }
     const cached = loadCachedImage(resolved);
     const apply = () => {
+      if (el.dataset.skinUrl !== resolved) return;
       if (!(cached instanceof Image) || !cached.src) return;
       const next = 'url("' + cached.src + '")';
       if (el.style.backgroundImage !== next) el.style.backgroundImage = next;
@@ -13845,37 +13872,36 @@ async function preloadStaticLists(force = false) {
     if (cached.complete && cached.src) apply();
     else cached.addEventListener("load", apply, { once: true });
   }
-  function skinImageCacheKey(url) {
-    return resolveAssetUrl(String(url || "").replace(/([?&])_=\d+/g, "").replace(/\?$/, ""));
+  function assetUrlKey(url) {
+    return resolveAssetUrl(String(url || "").replace(/([?&])_nocache=[^&]+/g, "").replace(/([?&])_=\d+/g, "").replace(/\?$/, ""));
   }
 
-  function loadCachedImage(url, bustRetry) {
-    const baseKey = skinImageCacheKey(url);
-    const fetchUrl = bustRetry
-      ? url + (url.indexOf("?") >= 0 ? "&" : "?") + "_=" + Date.now()
-      : url;
-    const entry = skinImageCache.get(baseKey);
+  function loadCachedImage(url) {
+    if (isAgarApiUrl(url)) return createUncachedImage(url);
+    const baseKey = assetUrlKey(url);
+    const entry = localImageCache.get(baseKey);
     if (entry instanceof Image) return entry;
     if (entry === "error") {
-      if (baseKey === skinImageCacheKey(SKIN_FALLBACK_URL)) return null;
+      if (baseKey === assetUrlKey(SKIN_FALLBACK_URL)) return null;
       return loadCachedImage(SKIN_FALLBACK_URL);
     }
     const img = new Image;
+    let retried = false;
     img.crossOrigin = "anonymous";
     img.decoding = "async";
-    skinImageCache.set(baseKey, img);
-    img.onload = () => skinImageCache.set(baseKey, img);
-    const onFail = () => {
-      if (!bustRetry) {
-        skinImageCache.delete(baseKey);
-        loadCachedImage(url, true);
+    localImageCache.set(baseKey, img);
+    img.onload = () => localImageCache.set(baseKey, img);
+    img.onerror = () => {
+      if (!retried) {
+        retried = true;
+        const retryUrl = url + (url.indexOf("?") >= 0 ? "&" : "?") + "_=" + Date.now();
+        img.src = resolveAssetUrl(retryUrl);
         return;
       }
-      skinImageCache.set(baseKey, "error");
-      if (baseKey !== skinImageCacheKey(SKIN_FALLBACK_URL)) loadCachedImage(SKIN_FALLBACK_URL);
+      localImageCache.set(baseKey, "error");
+      if (baseKey !== assetUrlKey(SKIN_FALLBACK_URL)) loadCachedImage(SKIN_FALLBACK_URL);
     };
-    img.onerror = onFail;
-    img.src = resolveAssetUrl(fetchUrl);
+    img.src = resolveAssetUrl(url);
     return img;
   }
 
@@ -13939,38 +13965,6 @@ async function preloadStaticLists(force = false) {
     var r = getSkinStripSourceRect(img, now, frameMs);
     if (r.sw <= 0 || r.sh <= 0) return;
     ctx.drawImage(img, r.sx, r.sy, r.sw, r.sh, dx, dy, dw, dh);
-  }
-  var skinLodCache = new Map;
-  var SKIN_LOD_CACHE_MAX = 384;
-  function isAnimatedSkinImage(img) {
-    return !!(img && getSkinStripInfo(img).isStrip);
-  }
-
-  function pickSkinLodByMass(mass) {
-    return (mass | 0) <= 50 ? 128 : 512;
-  }
-  function getSkinLodSource(img, lodSize, cacheKey) {
-    if (!img) return img;
-    const fw = img.naturalWidth || img.width || 0;
-    const fh = img.naturalHeight || img.height || 0;
-    if (!fw || !fh) return img;
-    lodSize = lodSize === 512 ? 512 : 128;
-    const frameSize = getSkinStripInfo(img).isStrip ? fh : Math.min(fw, fh);
-    if (lodSize >= frameSize) return img;
-    const key = String(cacheKey || img.src || "x") + ":lod" + lodSize;
-    let cached = skinLodCache.get(key);
-    if (cached) return cached;
-    const c = document.createElement("canvas");
-    c.width = lodSize;
-    c.height = lodSize;
-    const cctx = c.getContext("2d");
-    if (cctx) cctx.drawImage(img, 0, 0, frameSize, frameSize, 0, 0, lodSize, lodSize);
-    if (skinLodCache.size >= SKIN_LOD_CACHE_MAX) {
-      const firstKey = skinLodCache.keys().next().value;
-      if (firstKey !== void 0) skinLodCache.delete(firstKey);
-    }
-    skinLodCache.set(key, c);
-    return c;
   }
   function extractCssUrl(value) {
     if (!value || value === "none") return "";
@@ -14124,10 +14118,17 @@ async function preloadStaticLists(force = false) {
     }
     var url = getElementSkinUrl(el);
     if (!url) { clearDomStripStyles(el); return; }
-    var img = el.tagName === "IMG" &&
-      skinImageCacheKey(el.currentSrc || el.src) === skinImageCacheKey(url)
-      ? el
-      : loadCachedImage(resolveAssetUrl(url));
+    var img;
+    if (el.tagName === "IMG" && assetUrlKey(el.currentSrc || el.src) === assetUrlKey(url)) {
+      img = el;
+    } else {
+      const sourceUrl = resolveAssetUrl(url);
+      if (el._skinStripSourceUrl !== sourceUrl) {
+        el._skinStripSourceUrl = sourceUrl;
+        el._skinStripSource = loadCachedImage(sourceUrl);
+      }
+      img = el._skinStripSource;
+    }
     if (img === el && !el.complete) return;
     if (!(img instanceof Image) || !img.complete || !(img.naturalWidth || img.width)) return;
     var info = getSkinStripInfo(img);
@@ -14153,40 +14154,18 @@ async function preloadStaticLists(force = false) {
     if (!img || !url) return;
     const resolved = resolveAssetUrl(url);
     const fallbackResolved = resolveAssetUrl(SKIN_FALLBACK_URL);
-    if (img.dataset.resolvedSrc === resolved && img.complete && img.naturalWidth > 0) return;
+    if (img.dataset.resolvedSrc === resolved && img.complete && img.naturalWidth > 0 && !isAgarApiUrl(resolved)) return;
 
     img.crossOrigin = "anonymous";
     img.decoding = "async";
     img.dataset.resolvedSrc = resolved;
     img.dataset.skinUrl = resolved;
-
-    const cached = loadCachedImage(resolved);
-    if (!(cached instanceof Image)) {
-      if (resolved !== fallbackResolved) setSkinAvatarFromUrl(img, SKIN_FALLBACK_URL);
-      return;
-    }
-
-    const apply = () => {
-      if (skinImageCache.get(resolved) === "error") {
-        if (resolved !== fallbackResolved) setSkinAvatarFromUrl(img, SKIN_FALLBACK_URL);
-        return;
-      }
-      if (cached.complete && cached.naturalWidth > 0) {
-        if (img.src !== cached.src) img.src = cached.src;
-        return;
-      }
-      if (cached.complete && resolved !== fallbackResolved) {
+    img.addEventListener("error", () => {
+      if (img.dataset.resolvedSrc === resolved && resolved !== fallbackResolved) {
         setSkinAvatarFromUrl(img, SKIN_FALLBACK_URL);
       }
-    };
-
-    apply();
-    if (!cached.complete) {
-      cached.addEventListener("load", apply, { once: true });
-      cached.addEventListener("error", () => {
-        if (resolved !== fallbackResolved) setSkinAvatarFromUrl(img, SKIN_FALLBACK_URL);
-      }, { once: true });
-    }
+    }, { once: true });
+    img.src = noCacheAssetUrl(resolved);
   }
   function setSkinAvatarById(img, skinId) {
     setSkinAvatarFromUrl(img, getSkinImageUrl(skinId));
@@ -14195,26 +14174,21 @@ async function preloadStaticLists(force = false) {
   function setSkinAvatarStatic(img, url) {
     if (!img || !url) return;
     img.dataset.skinStripStatic = "1";
-    setSkinAvatarFromUrl(img, url);
-    const resolved = resolveAssetUrl(url);
     const apply = () => {
-      const cached = loadCachedImage(resolved);
-      if (!(cached instanceof Image) || !cached.complete || !(cached.naturalWidth || cached.width)) return;
-      const info = getSkinStripInfo(cached);
+      if (!img.complete || !(img.naturalWidth || img.width)) return;
+      const info = getSkinStripInfo(img);
       if (!info.isStrip) return;
       applyImgStrip(img, info.frames, 0);
     };
-    apply();
-    const cached = loadCachedImage(resolved);
-    if (cached instanceof Image && !cached.complete) {
-      cached.addEventListener("load", apply, { once: true });
-    }
+    img.addEventListener("load", apply, { once: true });
+    setSkinAvatarFromUrl(img, url);
+    if (img.complete) apply();
   }
   function setSkinAvatarStaticById(img, skinId) {
     setSkinAvatarStatic(img, getSkinImageUrl(skinId));
   }
   function getSkinImage(skinId) {
-    return loadCachedImage(getSkinImageUrl(skinId));
+    return createUncachedImage(getSkinImageUrl(skinId));
   }
 
   function isLimitGlowDisabledHost(host) {
@@ -14242,25 +14216,8 @@ async function preloadStaticLists(force = false) {
     if (sizeOk) S.posSize = size;
   }
 
-  function getCellSkinImage(S, nick, skinId, getSkinImageFn) {
-    if (!skinId) return null;
-    return (getSkinImageFn || getSkinImage)(skinId);
-  }
   function isSkinImageReady(img) {
     return !!(img && img.complete && (img.naturalWidth || img.width) > 0);
-  }
-
-  function getOwnedSkinDrawable(skinId) {
-    if (!skinId) return null;
-    const baseKey = skinImageCacheKey(getSkinImageUrl(skinId));
-    const entry = skinImageCache.get(baseKey);
-    if (entry === "error") return null;
-    let img = entry instanceof Image ? entry : null;
-    if (!img) {
-      img = loadCachedImage(getSkinImageUrl(skinId));
-      if (skinImageCache.get(baseKey) === "error") return null;
-    }
-    return isSkinImageReady(img) ? img : null;
   }
   var scoreMessages = {
     low: [ "Ничего, зови друзей и попробуй ещё раз!", "Только начало! Поделись с друзьями и вернись сильным!", "Быстро умер? Зови друзей, пусть они покажут мастерство!", "Не расстраивайся, каждая игра — это опыт. Попробуй снова!", "Попробуй поменять фон в настройках — может, поможет!", "Используй F, чтобы остановиться и обдумать стратегию!", "Терпение и стратегия важнее скорости!", "Нажимая W — выделяется цешка (маленькая масса)." ],
@@ -15754,13 +15711,9 @@ tooltip.textContent = "XP: " + ((_lb && _lb.xp) || 0);
       requestAnimationFrame(step);
     });
   }
-  var serverPowSupportCache = new Map;
   async function fetchConnectToken(apiBase, ui = {}) {
     var _a, _b, _c;
-    if (serverPowSupportCache.get(apiBase) === false) {
-      return null;
-    }
-    (_a = ui.setText) == null ? void 0 : _a.call(ui, serverPowSupportCache.get(apiBase) === true ? "Запрос проверки…" : "Проверка сервера…");
+    (_a = ui.setText) == null ? void 0 : _a.call(ui, "Проверка сервера…");
     let res;
     try {
 
@@ -15769,9 +15722,6 @@ res = await fetchWithTimeout(apiBase + "/challenge", { cache: "no-store" }, 3500
       return null;
     }
     if (!res.ok) {
-      if (res.status === 404 || res.status === 403) {
-        serverPowSupportCache.set(apiBase, false);
-      }
       return null;
     }
     let challenge;
@@ -15783,7 +15733,7 @@ res = await fetchWithTimeout(apiBase + "/challenge", { cache: "no-store" }, 3500
     if (!challenge || !challenge.challengeId || challenge.prefix == null || challenge.difficulty == null) {
       return null;
     }
-    serverPowSupportCache.set(apiBase, true);
+    if (typeof ui.onSupported === "function") ui.onSupported();
     (_b = ui.setText) == null ? void 0 : _b.call(ui, "Проверка безопасности…");
     const token = await solveConnectChallenge(challenge, ui);
     (_c = ui.setText) == null ? void 0 : _c.call(ui, "Подключение к серверу…");
@@ -15946,11 +15896,12 @@ res = await fetchWithTimeout(apiBase + "/challenge", { cache: "no-store" }, 3500
       hideReconnectPanel();
       showConnecting();
     }
-    async function fetchConnectToken2(gameHost) {
+    async function fetchConnectToken2(gameHost, onSupported) {
       const apiBase = getPowApiBase(gameHost);
       return fetchConnectToken(apiBase, {
         setText: setConnectVerifyText,
-        onProgress: updateConnectTransferStream
+        onProgress: updateConnectTransferStream,
+        onSupported
       });
     }
     function showConnecting() {
@@ -15988,10 +15939,11 @@ res = await fetchWithTimeout(apiBase + "/challenge", { cache: "no-store" }, 3500
       (_a = hooks.clearWorld) == null ? void 0 : _a.call(hooks);
       try {
         let connectToken = null;
+        let connectPowSupported = false;
         const officialHost = isOfficialAgarHost(host);
         if (officialHost) {
           try {
-            connectToken = await fetchConnectToken2(host);
+            connectToken = await fetchConnectToken2(host, () => { connectPowSupported = true; });
           } catch (err) {
             if (attemptId !== S.connectAttemptId) return;
             console.error("Connect token error:", err);
@@ -16004,7 +15956,7 @@ res = await fetchWithTimeout(apiBase + "/challenge", { cache: "no-store" }, 3500
           }
         }
         if (attemptId !== S.connectAttemptId) return;
-        if (officialHost && serverPowSupportCache.get(getPowApiBase(host)) === true && !connectToken) {
+        if (officialHost && connectPowSupported && !connectToken) {
           if (isSpectMode()) {
             scheduleSpectReconnect();
           } else {
@@ -17551,7 +17503,6 @@ res = await fetchWithTimeout(apiBase + "/challenge", { cache: "no-store" }, 3500
       tournament: false,
       tournamentWinner: null,
       accountData: null,
-      nickPerksLists: null,
       fps: 0,
       lastTime: 0,
       fpsUpdateTime: 0,
@@ -17606,7 +17557,6 @@ res = await fetchWithTimeout(apiBase + "/challenge", { cache: "no-store" }, 3500
   var deps3 = {
     S: null,
     getSkinImage,
-    getOwnedSkinDrawable,
     isSkinImageReady,
     loadCachedImage,
     normalizeNick
@@ -17841,6 +17791,8 @@ res = await fetchWithTimeout(apiBase + "/challenge", { cache: "no-store" }, 3500
       this.destroyed = true;
       this.fixedName = null;
       this.fixedColor = null;
+      this._skinImage = null;
+      this._stickerImage = null;
     },
     getNameSize() {
       return Math.max(~~(.3 * this.size), 24);
@@ -17858,6 +17810,7 @@ res = await fetchWithTimeout(apiBase + "/challenge", { cache: "no-store" }, 3500
       this.name = name;
       this._skinNameKey = null;
       this._skinId = null;
+      this._skinImage = null;
       this._nameLower = name ? name.toLowerCase() : "";
       this._txtNameVal = void 0;
       this._txtMassVal = -1;
@@ -17932,7 +17885,6 @@ res = await fetchWithTimeout(apiBase + "/challenge", { cache: "no-store" }, 3500
 
       if (this.isFood && S.foodBatchDraw) return;
       const getSkinImage2 = deps3.getSkinImage || getSkinImage;
-      const getOwnedSkinDrawable2 = deps3.getOwnedSkinDrawable || getOwnedSkinDrawable;
       const loadCachedImage2 = deps3.loadCachedImage || loadCachedImage;
       const transparent = S.transparent || new Set;
       const invisible = S.invisible || new Set;
@@ -17956,10 +17908,13 @@ res = await fetchWithTimeout(apiBase + "/challenge", { cache: "no-store" }, 3500
         this._skinId = null;
       }
       const skinId = skinList[skinName] || null;
-      if (this._skinId !== skinId) this._skinId = skinId;
+      if (this._skinId !== skinId) {
+        this._skinId = skinId;
+        this._skinImage = skinId ? getSkinImage2(skinId) : null;
+      }
       const wantTransp = !!(S.showSkin && !this.isVirus && transparent.has(this.name));
 
-      const ownedSkinImg = wantTransp && skinId ? getOwnedSkinDrawable2(skinId) : null;
+      const ownedSkinImg = wantTransp && isSkinImageReady(this._skinImage) ? this._skinImage : null;
       const isTransp = !!(wantTransp && ownedSkinImg);
       const cellColor = this.getEffectiveColor();
       ctx.fillStyle = isTransp ? "rgba(0,0,0,0)" : cellColor;
@@ -17969,7 +17924,7 @@ res = await fetchWithTimeout(apiBase + "/challenge", { cache: "no-store" }, 3500
       const useVirusImageFill = this.isVirus && !isTransp && drawVirusFillBackground(ctx, this, renderSize, simpleRender, bigPointSize);
       if (!useVirusImageFill) ctx.fill();
       if (S.showSkin && !this.isVirus) {
-        const skinImg = isTransp ? ownedSkinImg : getCellSkinImage(S, this.name, skinId, getSkinImage2, loadCachedImage2);
+        const skinImg = this._skinImage;
         if (skinImg && isSkinImageReady(skinImg)) {
             ctx.save();
             ctx.clip();
@@ -17984,11 +17939,6 @@ res = await fetchWithTimeout(apiBase + "/challenge", { cache: "no-store" }, 3500
               this.skinPhase = 0;
             }
             const sz = simpleRender ? this.size * this.skinZoom : bigPointSize * this.skinZoom;
-            let drawSkinImg = skinImg;
-            if (!isAnimatedSkinImage(skinImg)) {
-              const skinMass = Math.floor(this.size * this.size * .01);
-              drawSkinImg = getSkinLodSource(skinImg, pickSkinLodByMass(skinMass), skinId || skinName || skinImg.src);
-            }
             const stripMs = skinStripMsForNick(this.name);
             if (rotation.has(skinName)) {
               if (!this._rot) {
@@ -18020,9 +17970,9 @@ res = await fetchWithTimeout(apiBase + "/challenge", { cache: "no-store" }, 3500
               this._rot.current += (this._rot.target - this._rot.current) * .12;
               ctx.translate(this.x, this.y);
               ctx.rotate(this._rot.current);
-              drawSkinStripImage(ctx, drawSkinImg, -sz, -sz, sz * 2, sz * 2, void 0, stripMs);
+              drawSkinStripImage(ctx, skinImg, -sz, -sz, sz * 2, sz * 2, void 0, stripMs);
             } else {
-              drawSkinStripImage(ctx, drawSkinImg, this.x - sz, this.y - sz, sz * 2, sz * 2, void 0, stripMs);
+              drawSkinStripImage(ctx, skinImg, this.x - sz, this.y - sz, sz * 2, sz * 2, void 0, stripMs);
             }
             ctx.restore();
           }
@@ -18066,7 +18016,11 @@ res = await fetchWithTimeout(apiBase + "/challenge", { cache: "no-store" }, 3500
       if (S.showStickers && this.stickerActive && this.currentSticker) {
         const stickerUrl = getStickerUrl(S.stickerList, this.name, this.currentSticker);
         if (stickerUrl) {
-          const stickerImg = loadCachedImage2(stickerUrl);
+          if (this._stickerImageUrl !== stickerUrl) {
+            this._stickerImageUrl = stickerUrl;
+            this._stickerImage = loadCachedImage2(stickerUrl);
+          }
+          const stickerImg = this._stickerImage;
           if (stickerImg && stickerImg.complete && stickerImg.width > 0) {
             ctx.save();
             ctx.clip();
@@ -19417,6 +19371,14 @@ res = await fetchWithTimeout(apiBase + "/challenge", { cache: "no-store" }, 3500
   var monitBgImgCache = new Map();
   function loadMonitBgImage(url) {
     if (!url) return Promise.resolve(null);
+    if (isAgarApiUrl(url)) {
+      const image = createUncachedImage(url);
+      if (image.complete) return Promise.resolve(image.naturalWidth ? image : null);
+      return new Promise(resolve => {
+        image.addEventListener("load", () => resolve(image.naturalWidth ? image : null), { once: true });
+        image.addEventListener("error", () => resolve(null), { once: true });
+      });
+    }
     if (monitBgImgCache.has(url)) return Promise.resolve(monitBgImgCache.get(url));
     const cached = loadCachedImage(url);
     if (!(cached instanceof Image)) {
@@ -20268,7 +20230,7 @@ function updateRegionOnlineTotals(totals) {
         avatar.dataset.skinUrl = SKIN_FALLBACK_URL;
         avatar.src = SKIN_FALLBACK_URL;
       };
-      avatar.src = skinUrl;
+      avatar.src = noCacheAssetUrl(skinUrl);
       row.appendChild(avatar);
       if (passId) {
         const profileBase = isClan ? STATS_CLAN_PROFILE_BASE : STATS_PROFILE_BASE;
@@ -20418,7 +20380,7 @@ function updateRegionOnlineTotals(totals) {
       updateOfficialStatsVisibility(S);
       const period = currentHomePeriod();
       fetch(STATS_API + "/rankings?limit=3&period=" + encodeURIComponent(period) + "&metric=points", {
-        cache: "default"
+        cache: "no-store"
       }).then(res => res.ok ? res.json() : Promise.reject()).then(data => {
         const key = JSON.stringify({
           period,
@@ -20582,8 +20544,7 @@ function updateRegionOnlineTotals(totals) {
       calcUserScore: () => calcUserScore2(S)
     };
   }
-  async function fetchNickPerksLists(S) {
-    if (S.nickPerksLists) return S.nickPerksLists;
+  async function fetchNickPerksLists() {
     try {
       const [passData, invisible, rotation, skin, statsBgMap] = await Promise.all([
         loadPassData(),
@@ -20596,7 +20557,7 @@ function updateRegionOnlineTotals(totals) {
       for (const [key, val] of Object.entries(skin.obj || {})) {
         skinMap[String(key).toLowerCase()] = val;
       }
-      S.nickPerksLists = {
+      return {
         pass: new Set(passData.passUsers),
         invisible,
         rotation,
@@ -20605,7 +20566,7 @@ function updateRegionOnlineTotals(totals) {
       };
     } catch (e) {
       console.error("Ошибка загрузки списков покупок:", e);
-      S.nickPerksLists = {
+      return {
         pass: new Set,
         invisible: new Set,
         rotation: new Set,
@@ -20613,7 +20574,6 @@ function updateRegionOnlineTotals(totals) {
         statsBgMap: {}
       };
     }
-    return S.nickPerksLists;
   }
   function nickInPublicSet(set, nickname) {
     const lower = String(nickname || "").toLowerCase();
@@ -20850,7 +20810,6 @@ function updateRegionOnlineTotals(totals) {
     if (!getAccountToken()) return;
     if (block) block.style.display = "";
     try {
-      S.nickPerksLists = null;
       const res = await hooks.accountApiGet("me/nicknames");
       if (!res.ok) {
         if (res.status === 401) {
@@ -20860,7 +20819,7 @@ function updateRegionOnlineTotals(totals) {
         return;
       }
       const data = await res.json();
-      const lists = await fetchNickPerksLists(S);
+      const lists = await fetchNickPerksLists();
       if (nickList) nickList.innerHTML = "";
       if (clanList) clanList.innerHTML = "";
       let nickCount = 0;
@@ -22942,7 +22901,6 @@ onReady(() => {
     if (typeof wHandle.refreshCenterTop === "function") wHandle.refreshCenterTop();
   });
 });
-    listsPromise.then(() => fetchNickPerksLists(S)).catch(() => {});
     listsPromise.then(() => initServers(S)).catch(() => initServers(S));
     onReady(() => {
       document.querySelectorAll(".region-option[data-region]").forEach(button => {
@@ -22972,6 +22930,11 @@ onReady(() => {
         wHandle.refreshCenterTop();
       }
     }, TTL_MS);
+    setInterval(async () => {
+      const skin = await loadSkinListMap(true);
+      applySkinListToState(S, skin);
+      invalidateStatsRenderCaches(S);
+    }, SKINLIST_TTL_MS);
     wHandle.addEventListener("hashchange", () => initServers(S));
     attachAccountHooks(S, {
       sendAccountToken: () => outbound.sendAccountToken(),
@@ -23045,10 +23008,7 @@ onReady(() => {
   var skinsGalleryPage = 1;
   var skinsGalleryPerPage = SKINS_PER_PAGE_DESKTOP;
   var skinsGalleryLoading = false;
-  var skinsGalleryLoaded = false;
   var skinsGalleryResizeBound = false;
-  var cachedSkinsMap = null;
-  var cachedSkinsMapAt = 0;
   var avatarCtxMenu = null;
   function getSkinPreviewUrl(skinId) {
     return skinId ? `https://api.agar.su/skins/${skinId}.png` : "";
@@ -23056,7 +23016,7 @@ onReady(() => {
   function setBackgroundImageIfChanged(el, skinId) {
     if (!el) return;
     const url = getSkinPreviewUrl(skinId);
-    if (el.dataset.bgSrc === url) return;
+    if (el.dataset.bgSrc === url && !isAgarApiUrl(url)) return;
     el.dataset.bgSrc = url;
     if (!url) {
       el.dataset.skinUrl = "";
@@ -23103,7 +23063,7 @@ onReady(() => {
     let lastPerPage = getSkinsGalleryPerPage();
     window.addEventListener("resize", () => {
       const next = getSkinsGalleryPerPage();
-      if (next === lastPerPage || !skinsGalleryLoaded) return;
+      if (next === lastPerPage || !skinsGalleryItems.length || skinsGalleryLoading) return;
       lastPerPage = next;
       skinsGalleryPerPage = next;
       const totalPages = Math.max(1, Math.ceil(skinsGalleryItems.length / skinsGalleryPerPage));
@@ -23124,7 +23084,6 @@ onReady(() => {
       }
     }
     skinsGalleryItems = items;
-    skinsGalleryLoaded = true;
   }
   function setSkinsGalleryStatus(text, isError) {
     const el = document.getElementById("skinsGalleryStatus");
@@ -23221,10 +23180,6 @@ onReady(() => {
     mountSkinsGalleryPanel();
     const grid = document.getElementById("skinsGalleryGrid");
     if (!grid || skinsGalleryLoading) return;
-    if (skinsGalleryLoaded && skinsGalleryItems.length) {
-      renderSkinsGalleryPage(skinsGalleryPage);
-      return;
-    }
     skinsGalleryLoading = true;
     setSkinsGalleryStatus("Загрузка…");
     grid.innerHTML = "";
@@ -23240,8 +23195,6 @@ onReady(() => {
   }
   async function loadSkinsList(force) {
     const {map} = await loadSkinListMap(force);
-    cachedSkinsMap = map;
-    cachedSkinsMapAt = Date.now();
     return map;
   }
   async function lookupSkinId(nick) {
@@ -25025,7 +24978,7 @@ onReady(() => {
           container.innerHTML = `<div class="top-player"><div class="time"></div><div class="nick">Загрузка…</div><div class="score"></div><div class="count"></div><div class="count"></div><div class="count"></div><div class="skkinn"></div></div>`;
         }
         const res = await fetch(TOP100_URL, {
-          cache: "default"
+          cache: "no-store"
         });
         if (!res.ok) throw new Error("top100 " + res.status);
 
@@ -25464,7 +25417,7 @@ let started = false;
 function loadClassic(url) {
   return new Promise((resolve, reject) => {
     const script = document.createElement("script");
-    script.src = url;
+    script.src = isAgarApiUrl(url) ? noCacheAssetUrl(url) : url;
     script.async = false;
     script.onload = () => resolve();
     script.onerror = () => reject(new Error("Failed to load " + url));
