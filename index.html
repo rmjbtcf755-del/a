@@ -420,6 +420,8 @@ html.wgl-embed .footer, html.wgl-embed .layout-gutter, html.wgl-embed .add-yande
     background-size: cover;
     width: 33px;
     height: 33px;
+    display: block;
+    object-fit: cover;
     border: solid 2px;
     border-radius: 50%;
     margin-bottom: 2px;
@@ -13775,51 +13777,29 @@ async function preloadStaticLists(force = false) {
 }
 
   var skinImageCache = new Map;
-var skinCacheWorkerReady = null;
-function isSkinCacheWorkerController() {
-  const controller = navigator.serviceWorker && navigator.serviceWorker.controller;
-  if (!controller) return false;
-  try {
-    return new URL(controller.scriptURL).pathname === "/skin-cache-sw.js";
-  } catch (e) {
-    return false;
-  }
-}
-function ensureSkinCacheWorker() {
-  if (!window.isSecureContext || !("serviceWorker" in navigator)) return Promise.resolve(false);
-  if (isSkinCacheWorkerController()) return Promise.resolve(true);
-  if (skinCacheWorkerReady) return skinCacheWorkerReady;
-  skinCacheWorkerReady = (async () => {
-    const expectedScript = new URL("/skin-cache-sw.js", location.href).href;
-    const existing = await navigator.serviceWorker.getRegistration("/");
-    const existingWorker = existing && (existing.active || existing.waiting || existing.installing);
-    if (existingWorker && existingWorker.scriptURL !== expectedScript) {
-      console.warn("Skin cache service worker not registered: another root service worker is active.");
-      return false;
+  function removeSkinCacheWorker() {
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.getRegistrations().then(registrations => {
+        const obsolete = registrations.filter(registration =>
+          [registration.active, registration.waiting, registration.installing].some(worker => {
+            if (!worker) return false;
+            try {
+              return new URL(worker.scriptURL).pathname === "/skin-cache-sw.js";
+            } catch (e) {
+              return false;
+            }
+          })
+        );
+        return Promise.all(obsolete.map(registration => registration.unregister()));
+      }).catch(error => console.error("Remove skin cache service worker:", error));
     }
-    await navigator.serviceWorker.register(expectedScript, { scope: "/" });
-    await navigator.serviceWorker.ready;
-    if (isSkinCacheWorkerController()) return true;
-    return new Promise(resolve => {
-      const onControllerChange = () => {
-        if (!isSkinCacheWorkerController()) return;
-        navigator.serviceWorker.removeEventListener("controllerchange", onControllerChange);
-        resolve(true);
-      };
-      navigator.serviceWorker.addEventListener("controllerchange", onControllerChange);
-      onControllerChange();
-    });
-  })().catch(error => {
-    console.error("Skin cache service worker:", error);
-    return false;
-  });
-  return skinCacheWorkerReady;
-}
-function getSkinCacheProxyUrl(url) {
-  const parsed = new URL(url, location.href);
-  if (parsed.origin !== "https://api.agar.su" || !/^\/skins\/[^/]+\.png$/i.test(parsed.pathname)) return "";
-  return `${location.origin}/__agar_skin_cache__${parsed.pathname}${parsed.search}`;
-}
+    if (window.caches) {
+      caches.delete("agarsu-skin-png-v1").catch(error => {
+        console.error("Remove skin image cache:", error);
+      });
+    }
+  }
+  removeSkinCacheWorker();
   function getSkinImageUrl(skinId, fallbackId = "4") {
     const id = skinId && String(skinId).trim() || fallbackId;
     return `${SKIN_CDN}/${id}.png`;
@@ -13895,15 +13875,7 @@ function getSkinCacheProxyUrl(url) {
       if (baseKey !== skinImageCacheKey(SKIN_FALLBACK_URL)) loadCachedImage(SKIN_FALLBACK_URL);
     };
     img.onerror = onFail;
-    const proxyUrl = getSkinCacheProxyUrl(fetchUrl);
-    if (proxyUrl) {
-      ensureSkinCacheWorker().then(ready => {
-        if (skinImageCache.get(baseKey) !== img) return;
-        img.src = ready ? proxyUrl : resolveAssetUrl(fetchUrl);
-      });
-    } else {
-      img.src = resolveAssetUrl(fetchUrl);
-    }
+    img.src = resolveAssetUrl(fetchUrl);
     return img;
   }
 
@@ -14152,7 +14124,11 @@ function getSkinCacheProxyUrl(url) {
     }
     var url = getElementSkinUrl(el);
     if (!url) { clearDomStripStyles(el); return; }
-    var img = loadCachedImage(resolveAssetUrl(url));
+    var img = el.tagName === "IMG" &&
+      skinImageCacheKey(el.currentSrc || el.src) === skinImageCacheKey(url)
+      ? el
+      : loadCachedImage(resolveAssetUrl(url));
+    if (img === el && !el.complete) return;
     if (!(img instanceof Image) || !img.complete || !(img.naturalWidth || img.width)) return;
     var info = getSkinStripInfo(img);
     if (!info.isStrip) { clearDomStripStyles(el); return; }
@@ -20280,10 +20256,20 @@ function updateRegionOnlineTotals(totals) {
       row.className = "rating-row " + medal + (passId ? " rating-row--link" : "");
       row.dataset.skinNick = name || "";
       row.innerHTML = `<div>${index + 1}</div><div>${name || "—"}</div><div class="rating-pts">${pointsLabel(pts)}</div>`;
-      const avatar = document.createElement("div");
+      const avatar = document.createElement("img");
       avatar.className = "avatar";
+      avatar.alt = "";
+      avatar.crossOrigin = "anonymous";
+      avatar.decoding = "async";
+      avatar.dataset.skinUrl = skinUrl;
+      avatar.onerror = () => {
+        if (avatar.dataset.fallback === "1") return;
+        avatar.dataset.fallback = "1";
+        avatar.dataset.skinUrl = SKIN_FALLBACK_URL;
+        avatar.src = SKIN_FALLBACK_URL;
+      };
+      avatar.src = skinUrl;
       row.appendChild(avatar);
-      assignCachedBackground(avatar, skinUrl);
       if (passId) {
         const profileBase = isClan ? STATS_CLAN_PROFILE_BASE : STATS_PROFILE_BASE;
         row.title = isClan ? "Профиль клана" : "Профиль";
