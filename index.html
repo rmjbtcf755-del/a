@@ -12304,19 +12304,11 @@ window.renderDeathBanner = window.renderDeathBanner || function () {};
           </div>
 
           <div class="aa-row" id="aaLkBanRow">
-            <button type="button" data-act="lk">Открыть ЛК</button>
             <span class="aa-cap" data-cap="UIDBAN" style="display:contents">
               <button type="button" class="danger" data-act="uidban">Бан ЛК</button>
               <button type="button" data-act="uidunban">Разбан ЛК</button>
             </span>
           </div>
-
-          <div class="aa-row aa-cap" data-cap="XP">
-            <label>XP</label>
-            <input class="aa-inp wide" id="aaXp" type="number" min="0" value="0" />
-            <button type="button" data-act="xp">Set XP</button>
-          </div>
-
           <div class="aa-row" id="aaAdminPlayerRows">
             <span class="aa-cap" data-cap="MASS" style="display:contents">
               <label>Масса</label>
@@ -12507,12 +12499,6 @@ window.renderDeathBanner = window.renderDeathBanner || function () {};
         break;
       case "uidunban":
         if (hasCap(CAP.UIDBAN) && p.lkUid) sendCmd(`/uidunban ${p.lkUid}`);
-        break;
-      case "lk":
-        openPlayerLk(p);
-        break;
-      case "xp":
-        if (hasCap(CAP.XP)) sendCmd(`/xp ${p.pid} ${val("aaXp", 0)}`);
         break;
       case "mass":
         if (hasCap(CAP.MASS)) sendCmd(`/mass ${p.pid} ${val("aaMass", 500)}`);
