@@ -13803,14 +13803,9 @@ function ensureSkinCacheWorker() {
     return new Promise(resolve => {
       const onControllerChange = () => {
         if (!isSkinCacheWorkerController()) return;
-        clearTimeout(timer);
         navigator.serviceWorker.removeEventListener("controllerchange", onControllerChange);
         resolve(true);
       };
-      const timer = setTimeout(() => {
-        navigator.serviceWorker.removeEventListener("controllerchange", onControllerChange);
-        resolve(isSkinCacheWorkerController());
-      }, 3000);
       navigator.serviceWorker.addEventListener("controllerchange", onControllerChange);
       onControllerChange();
     });
