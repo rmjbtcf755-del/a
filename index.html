@@ -6136,8 +6136,9 @@ img.skin-strip-anim {
 .avatarXcontainer::before {
     content: "";
     display: var(--before-display, none);
-    width: 18px;
-    height: 18px;
+    z-index: 1;
+    width: 14px;
+    height: 14px;
     background: var(--before-image, none) center / cover no-repeat;
 }
 
@@ -6145,6 +6146,7 @@ img.skin-strip-anim {
     content: "\f3ed";
     color: #00fd55;
     display: var(--after-display, none);
+	z-index:1;
 }
 
 .avatarXcontainer .chatX_lang {
@@ -6157,6 +6159,7 @@ img.skin-strip-anim {
     pointer-events: none;
     display: inline-block;
     background-size: cover;
+	z-index:1;
 }
 
 .chatX_nick {
@@ -21676,7 +21679,7 @@ function updateRegionOnlineTotals(totals) {
       avatarContainer.style.setProperty("--before-display", "block");
       avatarContainer.style.setProperty("--before-image", `url("./photo/${isAdmin ? "admin" : "moder"}.png")`);
     }
-    if (S.passUsers.includes(normalizedName)) {
+    if (!isAdmin && !isModerator && S.passUsers.includes(normalizedName)) {
       avatarContainer.style.setProperty("--after-display", "block");
     }
     if (messageLang && CHAT_LANG_FLAG[messageLang]) {
