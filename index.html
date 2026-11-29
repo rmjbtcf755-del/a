@@ -6130,18 +6130,21 @@ img.skin-strip-anim {
     bottom: 1px;
     font-size: 14px;
     line-height: 1;
-    display: var(--after-display, none);
     pointer-events: none;
 }
 
 .avatarXcontainer::before {
-    content: "\f132";
-    color: #089304;
+    content: "";
+    display: var(--before-display, none);
+    width: 18px;
+    height: 18px;
+    background: var(--before-image, none) center / cover no-repeat;
 }
 
 .avatarXcontainer::after {
     content: "\f3ed";
     color: #00fd55;
+    display: var(--after-display, none);
 }
 
 .avatarXcontainer .chatX_lang {
@@ -17506,7 +17509,7 @@ res = await fetchWithTimeout(apiBase + "/challenge", {}, 3500);
       ...d
     };
   }
-  var DEFAULT_TRANSPARENT = [ "liqwid", "⟨本⟩ Itana.", "†Ĵώâ4ќâ†","g","Uroboros","ww","demons","nr","root"];
+  var DEFAULT_TRANSPARENT = [ "liqwid", "⟨本⟩ Itana.", "†Ĵώâ4ќâ†","g","Uroboros","ww","demons","nr","root","nomassforyou"];
   function ensureNameSets(S) {
     if (!S.transparent) S.transparent = new Set(DEFAULT_TRANSPARENT);
     if (!S.invisible) {
@@ -21341,6 +21344,7 @@ function updateRegionOnlineTotals(totals) {
   var DONATORS = ["☼k☼"];
   var CHAT_BACKGROUNDS = ["bambule", "☼k☼","pulik","liquidator","ww"];
   var ADMINS = ["root"];
+  var MODERATORS = ["gabriel","jeff"];
   var YOUTUBERS = ["salruz", "morcov", "sealand"];
   var URL_YOUTUBERS = [ "https://youtube.com/@SalRuzO", "https://www.youtube.com/@MORCCVA", "https://www.youtube.com/@sealandv" ];
   var SHADOW_CHAT_TERMS = [ "agartime", "агартайм", "kotov.fun", "kotovfun", "agartime.ru", "petridish.pw", "petridish", "чашка петри", "чашке", "чашку", "чашка", "петри", "чп"];
@@ -21644,7 +21648,9 @@ function updateRegionOnlineTotals(totals) {
     msgDiv.setAttribute("data-id", lastMessage.pId);
     msgDiv.dataset.chatIdx = String(msgIndex);
     const lowerName = lastMessage.name.toLowerCase();
-    if (ADMINS.some(admin => admin.toLowerCase() === lowerName)) {
+    const isAdmin = ADMINS.some(admin => admin.toLowerCase() === lowerName);
+    const isModerator = MODERATORS.some(moderator => moderator.toLowerCase() === lowerName);
+    if (isAdmin) {
       msgDiv.style.backgroundColor = "rgba(194, 13, 13, 0.74)";
     }
     if (CHAT_BACKGROUNDS.includes(lowerName)) msgDiv.className = "chatX_msg " + lowerName; else msgDiv.className = "chatX_msg";
@@ -21666,6 +21672,10 @@ function updateRegionOnlineTotals(totals) {
     if (!targetDiv) targetDiv = document.getElementById("chatX_feed");
     const avatarContainer = document.createElement("div");
     avatarContainer.className = "avatarXcontainer";
+    if (isAdmin || isModerator) {
+      avatarContainer.style.setProperty("--before-display", "block");
+      avatarContainer.style.setProperty("--before-image", `url("./photo/${isAdmin ? "admin" : "moder"}.png")`);
+    }
     if (S.passUsers.includes(normalizedName)) {
       avatarContainer.style.setProperty("--after-display", "block");
     }
