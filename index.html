@@ -17514,7 +17514,7 @@ res = await fetchWithTimeout(apiBase + "/challenge", {}, 3500);
   }
   var DEFAULT_TRANSPARENT = [ "liqwid", "⟨本⟩ Itana.", "†Ĵώâ4ќâ†","g","Uroboros","ww","demons","nr","root","nomassforyou"];
   function ensureNameSets(S) {
-    if (!S.transparent) S.transparent = new Set(DEFAULT_TRANSPARENT);
+    if (!S.transparent) S.transparent = new Set(DEFAULT_TRANSPARENT.map(name => name.toLowerCase()));
     if (!S.invisible) {
       S.invisible = new Set;
       loadInvisibleSet().then(set => {
@@ -17857,7 +17857,7 @@ res = await fetchWithTimeout(apiBase + "/challenge", {}, 3500);
         this._skinId = skinId;
         this._skinImage = skinId ? getSkinImage2(skinId) : null;
       }
-      const wantTransp = !!(S.showSkin && !this.isVirus && transparent.has(this.name));
+      const wantTransp = !!(S.showSkin && !this.isVirus && transparent.has(String(this.name || "").toLowerCase()));
 
       const ownedSkinImg = wantTransp && isSkinImageReady(this._skinImage) ? this._skinImage : null;
       const isTransp = !!(wantTransp && ownedSkinImg);
