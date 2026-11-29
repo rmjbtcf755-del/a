@@ -10636,26 +10636,6 @@ window.renderDeathBanner = window.renderDeathBanner || function () {};
 (function () {
   const API = "https://api.agar.su/api";
   const PASS_RE = /^[0-9a-zA-Z.]{4,64}$/;
-  const nativeFetch = window.fetch.bind(window);
-  let apiRequestSequence = 0;
-  window.fetch = function (input, init) {
-    const requestUrl = typeof Request !== "undefined" && input instanceof Request ? input.url : String(input);
-    let parsed;
-    try {
-      parsed = new URL(requestUrl, location.href);
-    } catch (_) {
-      return nativeFetch(input, init);
-    }
-    if (parsed.hostname !== "api.agar.su") return nativeFetch(input, init);
-    const options = Object.assign({}, init || {}, { cache: "no-store" });
-    const requestIsObject = typeof Request !== "undefined" && input instanceof Request;
-    const method = String(options.method || (requestIsObject ? input.method : "GET")).toUpperCase();
-    if ((method === "GET" || method === "HEAD") && !requestIsObject) {
-      parsed.searchParams.set("_nocache", `${Date.now()}-${++apiRequestSequence}`);
-      input = parsed.href;
-    }
-    return nativeFetch(input, options);
-  };
 
   let registerToken = null;
   let recoverToken = null;
@@ -11444,7 +11424,6 @@ window.renderDeathBanner = window.renderDeathBanner || function () {};
       method: method || "GET",
       headers,
       body: body ? JSON.stringify(body) : null,
-      cache: "no-store",
     });
   }
 
@@ -12243,8 +12222,8 @@ window.renderDeathBanner = window.renderDeathBanner || function () {};
             <div class="aa-btns" id="aaGlobalActs"></div>
           </div>
           <div class="aa-row aa-cap" data-cap="CHATLOCK" style="margin-top:8px">
-            <label>ChatLock</label>
-            <input class="aa-inp" id="aaChatLockSec" type="number" min="0" value="1000" />
+            <label>ChatLock · мин. XP (макс. 125000)</label>
+            <input class="aa-inp" id="aaChatLockXp" type="number" min="0" max="125000" value="1000" />
             <button type="button" id="aaChatLockBtn">ChatLock</button>
           </div>
           <div class="aa-row aa-cap" data-cap="GAMELOCK" style="margin-top:8px">
@@ -12304,11 +12283,19 @@ window.renderDeathBanner = window.renderDeathBanner || function () {};
           </div>
 
           <div class="aa-row" id="aaLkBanRow">
+            <button type="button" data-act="lk">Открыть ЛК</button>
             <span class="aa-cap" data-cap="UIDBAN" style="display:contents">
               <button type="button" class="danger" data-act="uidban">Бан ЛК</button>
               <button type="button" data-act="uidunban">Разбан ЛК</button>
             </span>
           </div>
+
+          <div class="aa-row aa-cap" data-cap="XP">
+            <label>XP</label>
+            <input class="aa-inp wide" id="aaXp" type="number" min="0" value="0" />
+            <button type="button" data-act="xp">Set XP</button>
+          </div>
+
           <div class="aa-row" id="aaAdminPlayerRows">
             <span class="aa-cap" data-cap="MASS" style="display:contents">
               <label>Масса</label>
@@ -12398,8 +12385,13 @@ window.renderDeathBanner = window.renderDeathBanner || function () {};
     if (chatLockBtn) {
       chatLockBtn.addEventListener("click", () => {
         if (!hasCap(CAP.CHATLOCK)) return;
-        const sec = Math.max(0, val("aaChatLockSec", 1000) | 0);
-        sendCmd(`/chatlock ${sec}`);
+        const xp = val("aaChatLockXp", 1000);
+        if (!Number.isInteger(xp) || xp < 0 || xp > 125000) {
+          const input = document.getElementById("aaChatLockXp");
+          if (input) input.reportValidity();
+          return;
+        }
+        sendCmd(`/chatlock ${xp}`);
       });
     }
     const gameLockBtn = root.querySelector("#aaGameLockBtn");
@@ -12499,6 +12491,12 @@ window.renderDeathBanner = window.renderDeathBanner || function () {};
         break;
       case "uidunban":
         if (hasCap(CAP.UIDBAN) && p.lkUid) sendCmd(`/uidunban ${p.lkUid}`);
+        break;
+      case "lk":
+        openPlayerLk(p);
+        break;
+      case "xp":
+        if (hasCap(CAP.XP)) sendCmd(`/xp ${p.pid} ${val("aaXp", 0)}`);
         break;
       case "mass":
         if (hasCap(CAP.MASS)) sendCmd(`/mass ${p.pid} ${val("aaMass", 500)}`);
@@ -12756,7 +12754,10 @@ window.renderDeathBanner = window.renderDeathBanner || function () {};
   function applyAdminData(data) {
     if (!data) return;
     const role = data.role || null;
-    const caps = Number(data.caps) >>> 0;
+    let caps = Number(data.caps) >>> 0;
+    if (String(role).toLowerCase() === "jmod") {
+      caps = (caps & ~(CAP.XP | CAP.GAMELOCK)) >>> 0;
+    }
     if (!role || !caps) {
       hideStaffUi();
       return;
@@ -12851,7 +12852,7 @@ window.renderDeathBanner = window.renderDeathBanner || function () {};
             const maybeCount = reader.view.getUint16(reader.offset + 1, true);
             if (maybeCount <= 512) {
               role = ROLE_BY_BYTE[maybeRole] || "admin";
-              caps = role === "admin" ? 0xffffffff : (CAP.MUTE | CAP.KILL | CAP.CHATLOCK | CAP.GAMELOCK | CAP.XP | CAP.HELP);
+              caps = role === "admin" ? 0xffffffff : (CAP.MUTE | CAP.KILL | CAP.CHATLOCK | CAP.HELP);
               reader.offset += 1;
               reader.uint16(); // discard count — still stream players until EOF for safety
             }
@@ -13541,25 +13542,17 @@ window.renderDeathBanner = window.renderDeathBanner || function () {};
     .finally(() => clearTimeout(timer));
 }
   function fetchFullText(url) {
-    return fetch(url, {
-      cache: "no-store"
-    }).then(res => {
+    return fetch(url).then(res => {
       if (!res.ok) throw new Error(`fetch failed: ${url} (${res.status})`);
       return res.text();
     }).then(text => {
       if (url === STATIC_URLS.skinlist && !text.trim()) {
         throw new Error("empty skin list response");
       }
-      return isAgarApiUrl(url) ? text : rememberText(url, text, Date.now());
+      return rememberText(url, text, Date.now());
     });
   }
   function fetchStaticText(url, force = false) {
-    if (isAgarApiUrl(url)) {
-      return fetchFullText(url).catch(err => {
-        console.error("fetchStaticText:", err);
-        return "";
-      });
-    }
     const now = Date.now();
     if (!force) {
       const hit = cache.get(url);
@@ -13755,29 +13748,6 @@ async function preloadStaticLists(force = false) {
 }
 
   var localImageCache = new Map;
-  function removeSkinCacheWorker() {
-    if ("serviceWorker" in navigator) {
-      navigator.serviceWorker.getRegistrations().then(registrations => {
-        const obsolete = registrations.filter(registration =>
-          [registration.active, registration.waiting, registration.installing].some(worker => {
-            if (!worker) return false;
-            try {
-              return new URL(worker.scriptURL).pathname === "/skin-cache-sw.js";
-            } catch (e) {
-              return false;
-            }
-          })
-        );
-        return Promise.all(obsolete.map(registration => registration.unregister()));
-      }).catch(error => console.error("Remove skin cache service worker:", error));
-    }
-    if (window.caches) {
-      caches.delete("agarsu-skin-png-v1").catch(error => {
-        console.error("Remove skin image cache:", error);
-      });
-    }
-  }
-  removeSkinCacheWorker();
   function getSkinImageUrl(skinId, fallbackId = "4") {
     const id = skinId && String(skinId).trim() || fallbackId;
     return `${SKIN_CDN}/${id}.png`;
@@ -13789,36 +13759,29 @@ async function preloadStaticLists(force = false) {
       return url;
     }
   }
-  var noCacheRequestSequence = 0;
-  function noCacheAssetUrl(url) {
-    const resolved = resolveAssetUrl(url);
-    if (!isAgarApiUrl(resolved)) return resolved;
-    const parsed = new URL(resolved);
-    parsed.searchParams.set("_nocache", `${Date.now()}-${++noCacheRequestSequence}`);
-    return parsed.href;
-  }
-  function createUncachedImage(url) {
+  function loadImage(url) {
     const img = new Image;
     img.crossOrigin = "anonymous";
     img.decoding = "async";
-    img.src = noCacheAssetUrl(url);
+    img.src = resolveAssetUrl(url);
     return img;
   }
   function setImgSrc(img, url) {
     if (!img || !url) return;
     const resolved = resolveAssetUrl(url);
-    if (img.dataset.resolvedSrc === resolved && !isAgarApiUrl(resolved)) return;
+    if (img.dataset.resolvedSrc === resolved) return;
     img.dataset.resolvedSrc = resolved;
     assignCachedImageSrc(img, resolved);
   }
   function assignCachedImageSrc(img, url) {
     if (!img || !url) return;
     const resolved = resolveAssetUrl(url);
+    if (img.dataset.skinUrl === resolved) return;
     img.dataset.skinUrl = resolved;
     if (isAgarApiUrl(resolved)) {
       img.crossOrigin = "anonymous";
       img.decoding = "async";
-      img.src = noCacheAssetUrl(resolved);
+      img.src = resolved;
       return;
     }
     const cached = loadCachedImage(resolved);
@@ -13834,9 +13797,10 @@ async function preloadStaticLists(force = false) {
   function assignCachedBackground(el, url) {
     if (!el || !url) return;
     const resolved = resolveAssetUrl(url);
+    if (el.dataset.skinUrl === resolved) return;
     el.dataset.skinUrl = resolved;
     if (isAgarApiUrl(resolved)) {
-      const img = createUncachedImage(resolved);
+      const img = loadImage(resolved);
       el._skinStripSourceUrl = resolved;
       el._skinStripSource = img;
       const apply = () => {
@@ -13858,34 +13822,23 @@ async function preloadStaticLists(force = false) {
     if (cached.complete && cached.src) apply();
     else cached.addEventListener("load", apply, { once: true });
   }
-  function assetUrlKey(url) {
-    return resolveAssetUrl(String(url || "").replace(/([?&])_nocache=[^&]+/g, "").replace(/([?&])_=\d+/g, "").replace(/\?$/, ""));
-  }
-
   function loadCachedImage(url) {
-    if (isAgarApiUrl(url)) return createUncachedImage(url);
-    const baseKey = assetUrlKey(url);
+    if (isAgarApiUrl(url)) return loadImage(url);
+    const baseKey = resolveAssetUrl(url);
     const entry = localImageCache.get(baseKey);
     if (entry instanceof Image) return entry;
     if (entry === "error") {
-      if (baseKey === assetUrlKey(SKIN_FALLBACK_URL)) return null;
+      if (baseKey === resolveAssetUrl(SKIN_FALLBACK_URL)) return null;
       return loadCachedImage(SKIN_FALLBACK_URL);
     }
     const img = new Image;
-    let retried = false;
     img.crossOrigin = "anonymous";
     img.decoding = "async";
     localImageCache.set(baseKey, img);
     img.onload = () => localImageCache.set(baseKey, img);
     img.onerror = () => {
-      if (!retried) {
-        retried = true;
-        const retryUrl = url + (url.indexOf("?") >= 0 ? "&" : "?") + "_=" + Date.now();
-        img.src = resolveAssetUrl(retryUrl);
-        return;
-      }
       localImageCache.set(baseKey, "error");
-      if (baseKey !== assetUrlKey(SKIN_FALLBACK_URL)) loadCachedImage(SKIN_FALLBACK_URL);
+      if (baseKey !== resolveAssetUrl(SKIN_FALLBACK_URL)) loadCachedImage(SKIN_FALLBACK_URL);
     };
     img.src = resolveAssetUrl(url);
     return img;
@@ -14105,7 +14058,7 @@ async function preloadStaticLists(force = false) {
     var url = getElementSkinUrl(el);
     if (!url) { clearDomStripStyles(el); return; }
     var img;
-    if (el.tagName === "IMG" && assetUrlKey(el.currentSrc || el.src) === assetUrlKey(url)) {
+    if (el.tagName === "IMG" && resolveAssetUrl(el.currentSrc || el.src) === resolveAssetUrl(url)) {
       img = el;
     } else {
       const sourceUrl = resolveAssetUrl(url);
@@ -14140,7 +14093,7 @@ async function preloadStaticLists(force = false) {
     if (!img || !url) return;
     const resolved = resolveAssetUrl(url);
     const fallbackResolved = resolveAssetUrl(SKIN_FALLBACK_URL);
-    if (img.dataset.resolvedSrc === resolved && img.complete && img.naturalWidth > 0 && !isAgarApiUrl(resolved)) return;
+    if (img.dataset.resolvedSrc === resolved) return;
 
     img.crossOrigin = "anonymous";
     img.decoding = "async";
@@ -14151,7 +14104,7 @@ async function preloadStaticLists(force = false) {
         setSkinAvatarFromUrl(img, SKIN_FALLBACK_URL);
       }
     }, { once: true });
-    img.src = noCacheAssetUrl(resolved);
+    img.src = resolved;
   }
   function setSkinAvatarById(img, skinId) {
     setSkinAvatarFromUrl(img, getSkinImageUrl(skinId));
@@ -14174,7 +14127,7 @@ async function preloadStaticLists(force = false) {
     setSkinAvatarStatic(img, getSkinImageUrl(skinId));
   }
   function getSkinImage(skinId) {
-    return createUncachedImage(getSkinImageUrl(skinId));
+    return loadImage(getSkinImageUrl(skinId));
   }
 
   function isLimitGlowDisabledHost(host) {
@@ -15703,7 +15656,7 @@ tooltip.textContent = "XP: " + ((_lb && _lb.xp) || 0);
     let res;
     try {
 
-res = await fetchWithTimeout(apiBase + "/challenge", { cache: "no-store" }, 3500);
+res = await fetchWithTimeout(apiBase + "/challenge", {}, 3500);
     } catch (e) {
       return null;
     }
@@ -19358,7 +19311,7 @@ res = await fetchWithTimeout(apiBase + "/challenge", { cache: "no-store" }, 3500
   function loadMonitBgImage(url) {
     if (!url) return Promise.resolve(null);
     if (isAgarApiUrl(url)) {
-      const image = createUncachedImage(url);
+      const image = loadImage(url);
       if (image.complete) return Promise.resolve(image.naturalWidth ? image : null);
       return new Promise(resolve => {
         image.addEventListener("load", () => resolve(image.naturalWidth ? image : null), { once: true });
@@ -19886,9 +19839,7 @@ res = await fetchWithTimeout(apiBase + "/challenge", { cache: "no-store" }, 3500
     async function tick() {
       try {
         const url = STATS_RECORDS_FEED + (sinceId ? "?since=" + encodeURIComponent(sinceId) : "?since=");
-        const res = await fetch(url, {
-          cache: "no-store"
-        });
+        const res = await fetch(url);
         if (!res.ok) return;
         const data = await res.json();
         const events = Array.isArray(data.events) ? data.events : [];
@@ -19929,9 +19880,7 @@ res = await fetchWithTimeout(apiBase + "/challenge", { cache: "no-store" }, 3500
 
     (async () => {
       try {
-        const res = await fetch(STATS_RECORDS_FEED, {
-          cache: "no-store"
-        });
+        const res = await fetch(STATS_RECORDS_FEED);
         if (!res.ok) return;
         const data = await res.json();
         const events = Array.isArray(data.events) ? data.events : [];
@@ -20060,9 +20009,7 @@ async function updateOnlineCount() {
   var _a, _b, _c;
   let rows = [];
   try {
-    const res = await fetch(ONLINE_HUB_URL, {
-      cache: "no-store"
-    });
+    const res = await fetch(ONLINE_HUB_URL);
     if (!res.ok) return;
     const data = await res.json();
     rows = Array.isArray(data.servers) ? data.servers : [];
@@ -20216,7 +20163,7 @@ function updateRegionOnlineTotals(totals) {
         avatar.dataset.skinUrl = SKIN_FALLBACK_URL;
         avatar.src = SKIN_FALLBACK_URL;
       };
-      avatar.src = noCacheAssetUrl(skinUrl);
+      avatar.src = skinUrl;
       row.appendChild(avatar);
       if (passId) {
         const profileBase = isClan ? STATS_CLAN_PROFILE_BASE : STATS_PROFILE_BASE;
@@ -20365,9 +20312,7 @@ function updateRegionOnlineTotals(totals) {
     function loadGlobalRatingHome(force) {
       updateOfficialStatsVisibility(S);
       const period = currentHomePeriod();
-      fetch(STATS_API + "/rankings?limit=3&period=" + encodeURIComponent(period) + "&metric=points", {
-        cache: "no-store"
-      }).then(res => res.ok ? res.json() : Promise.reject()).then(data => {
+      fetch(STATS_API + "/rankings?limit=3&period=" + encodeURIComponent(period) + "&metric=points").then(res => res.ok ? res.json() : Promise.reject()).then(data => {
         const key = JSON.stringify({
           period,
           p: data.players,
@@ -20424,10 +20369,7 @@ function updateRegionOnlineTotals(totals) {
         if (!serverId) return;
         const statsUrl = STATS_API + "/api/server/" + encodeURIComponent(serverId) +
           "?period=today&limit=1";
-        const response = await fetch(statsUrl, {
-          method: "GET",
-          cache: "no-store"
-        });
+        const response = await fetch(statsUrl);
         if (!response.ok) throw new Error(`Ошибка запроса: ${response.status}`);
         const payload = await response.json();
         const stat = Array.isArray(payload.players) ? payload.players : [];
@@ -20453,10 +20395,7 @@ function updateRegionOnlineTotals(totals) {
         updateDeathScoreLabel(serverId);
         const statsUrl = STATS_API + "/api/server/" + encodeURIComponent(serverId) +
           "?period=" + encodeURIComponent(period) + "&limit=500";
-        const response = await fetch(statsUrl, {
-          method: "GET",
-          cache: "no-store"
-        });
+        const response = await fetch(statsUrl);
         if (!response.ok) {
           throw new Error(`Ошибка запроса: ${response.status}`);
         }
@@ -23002,7 +22941,7 @@ onReady(() => {
   function setBackgroundImageIfChanged(el, skinId) {
     if (!el) return;
     const url = getSkinPreviewUrl(skinId);
-    if (el.dataset.bgSrc === url && !isAgarApiUrl(url)) return;
+    if (el.dataset.bgSrc === url) return;
     el.dataset.bgSrc = url;
     if (!url) {
       el.dataset.skinUrl = "";
@@ -24963,9 +24902,7 @@ onReady(() => {
         if (container && !fetchTop100._loaded) {
           container.innerHTML = `<div class="top-player"><div class="time"></div><div class="nick">Загрузка…</div><div class="score"></div><div class="count"></div><div class="count"></div><div class="count"></div><div class="skkinn"></div></div>`;
         }
-        const res = await fetch(TOP100_URL, {
-          cache: "no-store"
-        });
+        const res = await fetch(TOP100_URL);
         if (!res.ok) throw new Error("top100 " + res.status);
 
         if (!panel.classList.contains("active")) return;
@@ -25403,7 +25340,7 @@ let started = false;
 function loadClassic(url) {
   return new Promise((resolve, reject) => {
     const script = document.createElement("script");
-    script.src = isAgarApiUrl(url) ? noCacheAssetUrl(url) : url;
+    script.src = url;
     script.async = false;
     script.onload = () => resolve();
     script.onerror = () => reject(new Error("Failed to load " + url));
