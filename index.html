@@ -15220,7 +15220,7 @@ async function preloadStaticLists(force = false) {
     ctx.save();
     ctx.beginPath();
     ctx.arc(centerX, centerY, radius, 0, Math.PI * 2);
-    ctx.strokeStyle = "rgba(190, 200, 215, 0.1)";
+    ctx.strokeStyle = "rgba(251, 0, 0, 0.34)";
     ctx.lineWidth = 1 * pixelRatio / zoom;
     ctx.stroke();
     ctx.restore();
@@ -19731,7 +19731,7 @@ res = await fetchWithTimeout(apiBase + "/challenge", {}, 3500);
     { id: "ms", host: "ms.agar.su:6007", wins: false },
     { id: "pvp1", host: "ms.agar.su:6004", wins: true },
     { id: "pvp2", host: "ms.agar.su:6005", wins: true },
-	{ id: "#fatboy48", host: "ms.agar.su:6009", wins: true },
+	{ id: "fatboy48", host: "ms.agar.su:6009", wins: true },
     { id: "tournament", host: "ms.agar.su:6002", wins: true },
     { id: "tournament2", host: "ms.agar.su:6003", wins: true },
     { id: "tournament3", host: "ms.agar.su:6006", wins: true }
