@@ -12029,7 +12029,6 @@ window.renderDeathBanner = window.renderDeathBanner || function () {};
     KILL: 1 << 1,
     CHATLOCK: 1 << 2,
     GAMELOCK: 1 << 3,
-    XP: 1 << 4,
     BAN: 1 << 5,
     NICKMOD: 1 << 6,
     MASS: 1 << 7,
@@ -12296,12 +12295,6 @@ window.renderDeathBanner = window.renderDeathBanner || function () {};
             </span>
           </div>
 
-          <div class="aa-row aa-cap" data-cap="XP">
-            <label>XP</label>
-            <input class="aa-inp wide" id="aaXp" type="number" min="0" value="0" />
-            <button type="button" data-act="xp">Set XP</button>
-          </div>
-
           <div class="aa-row" id="aaAdminPlayerRows">
             <span class="aa-cap" data-cap="MASS" style="display:contents">
               <label>Масса</label>
@@ -12501,9 +12494,6 @@ window.renderDeathBanner = window.renderDeathBanner || function () {};
       case "lk":
         openPlayerLk(p);
         break;
-      case "xp":
-        if (hasCap(CAP.XP)) sendCmd(`/xp ${p.pid} ${val("aaXp", 0)}`);
-        break;
       case "mass":
         if (hasCap(CAP.MASS)) sendCmd(`/mass ${p.pid} ${val("aaMass", 500)}`);
         break;
@@ -12576,7 +12566,6 @@ window.renderDeathBanner = window.renderDeathBanner || function () {};
 
     if (hasCap(CAP.SERVER)) {
       [
-        { label: "Status", cmd: "/status" },
         { label: "Pause", cmd: "/pause" },
       ].forEach((a) => {
         const b = document.createElement("button");
@@ -12760,10 +12749,7 @@ window.renderDeathBanner = window.renderDeathBanner || function () {};
   function applyAdminData(data) {
     if (!data) return;
     const role = data.role || null;
-    let caps = Number(data.caps) >>> 0;
-    if (String(role).toLowerCase() === "jmod") {
-      caps = (caps & ~(CAP.XP | CAP.GAMELOCK)) >>> 0;
-    }
+    const caps = Number(data.caps) >>> 0;
     if (!role || !caps) {
       hideStaffUi();
       return;
@@ -12858,7 +12844,7 @@ window.renderDeathBanner = window.renderDeathBanner || function () {};
             const maybeCount = reader.view.getUint16(reader.offset + 1, true);
             if (maybeCount <= 512) {
               role = ROLE_BY_BYTE[maybeRole] || "admin";
-              caps = role === "admin" ? 0xffffffff : (CAP.MUTE | CAP.KILL | CAP.CHATLOCK | CAP.HELP);
+              caps = role === "admin" ? 0xffffffff : (CAP.MUTE | CAP.KILL | CAP.CHATLOCK | CAP.GAMELOCK | CAP.HELP);
               reader.offset += 1;
               reader.uint16(); // discard count — still stream players until EOF for safety
             }
@@ -19731,7 +19717,7 @@ res = await fetchWithTimeout(apiBase + "/challenge", {}, 3500);
     { id: "ms", host: "ms.agar.su:6007", wins: false },
     { id: "pvp1", host: "ms.agar.su:6004", wins: true },
     { id: "pvp2", host: "ms.agar.su:6005", wins: true },
-	{ id: "fatboy48", host: "ms.agar.su:6009", wins: true },
+	{ id: "#fatboy48", host: "ms.agar.su:6009", wins: true },
     { id: "tournament", host: "ms.agar.su:6002", wins: true },
     { id: "tournament2", host: "ms.agar.su:6003", wins: true },
     { id: "tournament3", host: "ms.agar.su:6006", wins: true }
@@ -23162,7 +23148,7 @@ onReady(() => {
     if (passInput) {
       const normalized = normalizeNick(trimmed);
       const passListed = typeof window.__agarsuNickHasPass === "function" && window.__agarsuNickHasPass(normalized);
-      passInput.style.display = id || passListed || normalized === "root" ? "block" : "none";
+      passInput.style.display = passListed ? "block" : "none";
     }
     return id;
   }
@@ -24812,13 +24798,7 @@ onReady(() => {
     }
     function checkNickStatus(nick) {
       const normalized = normalizeNick(nick);
-      const saved = getPlayers().find(player => normalizeNick(player.nick) === normalized);
-      const hasSkin = !!(saved && saved.id);
-      if (hasSkin || allowedNicks.includes(normalized) || normalized === "root") {
-        passInput.style.display = "block";
-      } else {
-        passInput.style.display = "none";
-      }
+      passInput.style.display = allowedNicks.includes(normalized) ? "block" : "none";
     }
     window.__agarsuCheckNickStatus = checkNickStatus;
     window.__agarsuNickHasPass = function(normalized) {
