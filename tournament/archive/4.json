@@ -2,8 +2,8 @@
   "id": 4,
   "num": 4,
   "name": "Tournament November 2026 ",
-  "date": "2026-11-28T16:09:49.118Z",
-  "archivedAt": "2026-11-28T16:09:49.118Z",
+  "date": "2026-12-05T21:00:00.000Z",
+  "archivedAt": "2026-12-05T21:17:37.032Z",
   "totalTeams": 16,
   "format": "1x1",
   "mode": "Classic",
@@ -11,87 +11,93 @@
   "teams": [
     {
       "players": [
-        "ожидание"
+        "Jeff"
       ]
     },
     {
       "players": [
-        "ожидание"
+        "south korea"
       ]
     },
     {
       "players": [
-        "ожидание"
+        "🩸"
       ]
     },
     {
       "players": [
-        "ожидание"
+        "vааs"
       ]
     },
     {
       "players": [
-        "ожидание"
+        "twelwe"
       ]
     },
     {
       "players": [
-        "ожидание"
+        "kotov"
       ]
     },
     {
       "players": [
-        "ожидание"
+        "курага"
       ]
     },
     {
       "players": [
-        "ожидание"
+        "gabriel"
       ]
     },
     {
       "players": [
-        "ожидание"
+        "zara™"
       ]
     },
     {
       "players": [
-        "ожидание"
+        "dеath"
       ]
     },
     {
       "players": [
-        "ожидание"
+        "van gogh"
       ]
     },
     {
       "players": [
-        "ожидание"
+        "some no mai"
       ]
     },
     {
       "players": [
-        "ожидание"
+        "дуффи"
       ]
     },
     {
       "players": [
-        "ожидание"
+        "sorry"
       ]
     },
     {
       "players": [
-        "ожидание"
+        "༼ᵍᵃⁿᵍ༽༼٥९९٥༽ぶ"
       ]
     },
     {
       "players": [
-        "ожидание"
+        "grandeur"
       ]
     }
   ],
   "winners": {
-    "left": [],
+    "left": [
+      [
+        null,
+        null,
+        null
+      ]
+    ],
     "right": [],
     "final": null,
     "finalCross": [
